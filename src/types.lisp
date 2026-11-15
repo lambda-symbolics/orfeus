@@ -180,7 +180,7 @@ them as a copyable node chain.")
 (defparameter *graph-only-node-kinds*
   '(:blend :color-subtract :negative :contrast :hdr :dust :vignette :clarity :dehaze
     :saturation :luminance :hue :cast :calibration :softness :grading
-    :crop :rotate :flip :curves)
+    :crop :rotate :flip :curves :note)
   "Node kinds that exist only in graphs, beyond the flat pipeline stages.
 
 :COLOR-SUBTRACT computes picked-color minus pixel per channel in scene-linear
@@ -219,7 +219,12 @@ Grading panel: an independent hue, saturation and brightness move for
 shadows, midtones and highlights, so a look can read differently at
 different brightnesses the way :SATURATION, :LUMINANCE, :HUE and :CAST read
 differently by hue band — tone shaping, so it may follow a film look the
-same way :SATURATION and the rest do.")
+same way :SATURATION and the rest do. :NOTE carries no pixel effect at all,
+only a :TEXT string: a place to leave an instruction for the next pass over
+the photograph (a requested AI edit, a reminder) without it being mistaken for
+a correction. It may only ever read straight off the source or stand as the
+graph's own output -- never spliced between two real corrections -- so it
+never has to be reasoned about as part of the recipe.")
 
 (defparameter *flip-keys* '(:horizontal :vertical)
   "Parameters of a flip node: which axes to mirror across.")

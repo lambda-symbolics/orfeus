@@ -17,6 +17,13 @@
   "Every node kind a graph may contain, in menu order."
   (append (grade-stages) *graph-only-node-kinds*))
 
+(defun note-params-validate (params)
+  (unless (and (listp params) (plist-known-keys-p params '(:text)))
+    (graph-invalid params "expected a :text parameter"))
+  (unless (stringp (getf params :text ""))
+    (graph-invalid params ":text must be a string"))
+  params)
+
 (defun color-subtract-params-validate (params)
   (unless (and (listp params)
                (plist-known-keys-p params *color-subtract-keys*))
@@ -412,15 +419,15 @@ whose frame has already moved, whichever of the two moved it."
 
 (defparameter *domain-propagating-kinds*
   '(:crop :rotate :flip :curves :contrast :sharpen :saturation :luminance
-    :hue :cast :grading :tone :node)
+    :hue :cast :grading :tone :node :note)
   "Kinds that carry their branch's domain through rather than requiring or
 fixing one of their own -- the same set that may already sit on either side
-of a film node (see the matching member-list cond clauses below; :TONE and
-:NODE each keep their own clause for other reasons and are not folded in, but
-belong to the same set here). They get the identical freedom relative to
-OPTICS: a plain brightness remap or a crop does not care whether the frame
-under it has had its lens distortion corrected yet, so it may sit on either
-side without spending the OPTICS tier's own promise.")
+of a film node (see the matching member-list cond clauses below; :TONE,
+:NODE and :NOTE each keep their own clause for other reasons and are not
+folded in, but belong to the same set here). They get the identical freedom
+relative to OPTICS: a plain brightness remap or a crop does not care whether
+the frame under it has had its lens distortion corrected yet, so it may sit
+on either side without spending the OPTICS tier's own promise.")
 
 (defun graph-validate (graph)
   "Signal INVALID-PROJECT-DATA unless GRAPH is well formed; return GRAPH.
@@ -536,6 +543,23 @@ nodes may consume film output while blends stay scene-linear."
              (graph-invalid node "filter node ~S needs exactly one input" id))
            (when (graph-node-params node)
              (graph-invalid node "untyped node ~S cannot carry parameters"
+                            id))
+           (when (member (first inputs) display)
+             (push id display)))
+          ((eq kind :note)
+           ;; A text annotation: passes its branch through unchanged, like an
+           ;; untyped container, but it may only ever read straight off the
+           ;; source or stand as the graph's own output -- never spliced
+           ;; between two real corrections, so a comment is never mistaken
+           ;; for part of the recipe and never has to be reasoned about as
+           ;; one.
+           (unless (= 1 (length inputs))
+             (graph-invalid node "filter node ~S needs exactly one input" id))
+           (note-params-validate (graph-node-params node))
+           (unless (or (eql (first inputs) *graph-source-id*)
+                       (eql id (processing-graph-output graph)))
+             (graph-invalid node
+                            "note ~S must sit first or last, not spliced into the middle"
                             id))
            (when (member (first inputs) display)
              (push id display)))
@@ -733,8 +757,8 @@ a fresh topologically ordered node list whose references remain valid."
         (let ((resolved (mapcar (lambda (input) (gethash input forward))
                                 (graph-node-inputs node))))
           (if (or (graph-node-bypassed-p node)
-                  ;; Untyped containers render as passthrough.
-                  (eq :node (graph-node-kind node)))
+                  ;; Untyped containers and text notes render as passthrough.
+                  (member (graph-node-kind node) '(:node :note)))
               (setf (gethash (graph-node-id node) forward) (first resolved))
               (progn
                 (setf (gethash (graph-node-id node) forward)
@@ -1097,19 +1121,20 @@ rolls the graph back and re-signals."
 
 (defun graph-kind-accepts-display-p (kind)
   "True when KIND may read a branch that has already passed through film."
-  (and (member kind '(:film :crop :node)) t))
+  (and (member kind '(:film :crop :node :note)) t))
 
 (defun graph-display-domain-p (graph id)
   "True when the branch ending at ID has passed through a film node.
 
 Mirrors the rule GRAPH-VALIDATE enforces: a film node converts its branch to
-display space, a crop or an untyped node keeps whatever domain it was handed,
-and nothing else may consume display output at all. The source is scene-linear."
+display space, a crop, an untyped node, or a note keeps whatever domain it
+was handed, and nothing else may consume display output at all. The source
+is scene-linear."
   (let ((node (graph-find-node graph id)))
     (and node
          (case (graph-node-kind node)
            (:film t)
-           ((:crop :node)
+           ((:crop :node :note)
             (graph-display-domain-p graph (first (graph-node-inputs node))))
            (t nil)))))
 

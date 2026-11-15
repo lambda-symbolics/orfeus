@@ -1104,10 +1104,11 @@ starts with when it is added in NODE's place."
 (defun gui-model-add-node (model kind &key after params)
   "Insert a KIND node into the selected photo's graph and select it.
 
-Without AFTER, film nodes append at the output, a dust node goes in front of the
-negative when there is one, and every other kind lands at the end of the
-scene-linear chain. Signals INVALID-PROJECT-DATA when the placement breaks the
-film-domain rules."
+Without AFTER, film and note nodes append at the output, a dust node goes in
+front of the negative when there is one, and every other kind lands at the
+end of the scene-linear chain. Signals INVALID-PROJECT-DATA when the
+placement breaks the film-domain rules, or, for a note, when it would not
+land first or last."
   (gui-model-checkpoint model)
   (let ((graph (let ((*inside-model-edit* t))
                  (gui-model-ensure-graph model))))
@@ -1116,7 +1117,7 @@ film-domain rules."
              (negative (and (eq kind :dust)
                             (graph-chain-node-of-kind graph :negative output)))
              (requested (or after
-                            (cond ((eq kind :film) output)
+                            (cond ((member kind '(:film :note)) output)
                                   ;; Dust belongs in front of the inversion:
                                   ;; the specks are what they are there, dark,
                                   ;; and the negative's own reading of its

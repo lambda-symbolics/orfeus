@@ -514,7 +514,8 @@ width, but a spinner cannot shrink below its digits.")
     (:rotate . "Rotate")
     (:flip . "Flip")
     (:curves . "Curves")
-    (:node . "Node"))
+    (:node . "Node")
+    (:note . "Note"))
   "Short node captions for the graph panel, in menu order.")
 
 (defparameter *node-kind-choices*
@@ -545,7 +546,8 @@ width, but a spinner cannot shrink below its digits.")
     ("Crop" . :crop)
     ("Rotate" . :rotate)
     ("Flip" . :flip)
-    ("Curves" . :curves))
+    ("Curves" . :curves)
+    ("Note" . :note))
   "Correction picker entries for the Node panel, in menu order.")
 
 (defun node-kind-full-name (kind)
@@ -1908,6 +1910,7 @@ behind is memory. Best effort; returns how many directories went."
            after-preview-generation
            lens-name controls inspector-items inspector-rows
            tone-items inspector-widgets
+           note-text-input
            lut-choice wb-choice target-choice
            export-quality export-max-width export-max-height export-metadata
            export-timestamp
@@ -4211,6 +4214,9 @@ behind is memory. Best effort; returns how many directories went."
                  (setf (lightfast:value blend-opacity-input)
                        (format nil "~,2F"
                                (orfeus:graph-node-opacity node))))
+               (when (and node note-text-input (eq kind :note))
+                 (setf (lightfast:value note-text-input)
+                       (getf (orfeus:graph-node-params node) :text "")))
                (when (and node (eq kind :crop))
                  (setf crop-aspect (gethash node crop-aspects :original))
                  (let ((angle (getf (orfeus:graph-node-params node) :angle 0.0)))
@@ -4697,11 +4703,23 @@ behind is memory. Best effort; returns how many directories went."
              (let ((graph (gui-model-display-graph model)))
                (if (null graph)
                    (orfeus:graph-node-kinds)
-                   (orfeus:graph-insertable-kinds
-                    graph
-                    (if after-node
-                        (orfeus:graph-node-id after-node)
-                        (orfeus:graph-tail-linear-node-id graph))))))
+                   (let* ((tail-id (if after-node
+                                       (orfeus:graph-node-id after-node)
+                                       (orfeus:graph-tail-linear-node-id graph)))
+                          (kinds (orfeus:graph-insertable-kinds graph tail-id))
+                          (output-id (orfeus:processing-graph-output graph)))
+                     ;; A note belongs after any trailing film nodes, not
+                     ;; before them like every other kind here. Only offer
+                     ;; that fallback when nothing specific was clicked --
+                     ;; offering it for a click on a real middle node would
+                     ;; lie about where a click puts things, exactly what
+                     ;; this function exists to avoid.
+                     (if (and (null after-node)
+                              (not (eql tail-id output-id))
+                              (not (member :note kinds))
+                              (orfeus:graph-can-insert-p graph output-id :note))
+                         (append kinds (list :note))
+                         kinds)))))
            (add-node-menu-actions (after-node)
              ;; The Resolve flow first: New Node makes an untyped container
              ;; the Node panel then assigns a correction to. The direct
@@ -8798,6 +8816,29 @@ behind is memory. Best effort; returns how many directories went."
              :parent node-page :x 12 :y 44 :width 292 :height 26
              :label "Pick a correction type above")
             12 44 :fill 26 :page)))
+        (build-group
+         :note
+         (lambda ()
+           (register-inspector
+            (lightfast:make-label
+             :parent node-page :x 12 :y 44 :width 292 :height 18
+             :label "Note for the next pass over this photograph")
+            12 44 :fill 18 :page)
+           (setf note-text-input
+                 (register-inspector
+                  (lightfast:make-multiline-input
+                   :parent node-page :x 12 :y 66 :width 292 :height 278
+                   :callback
+                   (lambda (widget event value)
+                     (declare (ignore event value))
+                     (let ((node (gui-model-selected-graph-node model)))
+                       (when node
+                         (handler-case
+                             (gui-model-set-node-params
+                              model node (list :text (lightfast:value widget)))
+                           (error (condition)
+                             (set-status (princ-to-string condition))))))))
+                  12 66 :fill 278 :page))))
         (build-group
          :white-balance
          (lambda ()
