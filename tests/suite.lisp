@@ -44,6 +44,27 @@
                    (orfeus:processing-graph-nodes
                     (orfeus:processing-preset-graph copied-preset)))))))
 
+(defun photo-job-with-camera-crop-inserts-a-crop-node-p ()
+  "PHOTO-JOB-WITH-CAMERA-CROP must append a :CROP node carrying the given
+rectangle to the default graph and make it the graph's own output, and must
+leave a photo job with a plain, ungraphed default pipeline when there is no
+camera crop to apply."
+  (let* ((cropped (orfeus:photo-job-with-camera-crop
+                   #P"one.orf" (list 0.125d0 0.0d0 0.75d0 1.0d0)))
+         (graph (orfeus:photo-job-graph cropped))
+         (crop-node (and graph
+                         (find :crop (orfeus:processing-graph-nodes graph)
+                               :key #'orfeus:graph-node-kind)))
+         (uncropped (orfeus:photo-job-with-camera-crop #P"two.orf" nil)))
+    (and graph
+         crop-node
+         (eql (orfeus:processing-graph-output graph)
+              (orfeus:graph-node-id crop-node))
+         (equal (list :left 0.125d0 :top 0.0d0 :width 0.75d0 :height 1.0d0
+                      :angle 0.0)
+                (orfeus:graph-node-params crop-node))
+         (null (orfeus:photo-job-graph uncropped)))))
+
 (defun project-render-batches-in-order-p ()
   "PROJECT-RENDER must report completions and failures in project order.
 
@@ -3044,6 +3065,8 @@ renderer is told about them."
       (check "project S-expressions round trip" (project-round-trip-p))
       (check "deep project copies share nothing an edit can reach"
              (project-deep-copy-is-independent-p))
+      (check "a camera's aspect crop becomes a graph's own crop node"
+             (photo-job-with-camera-crop-inserts-a-crop-node-p))
       (check "interning copies a RAW off its card exactly once"
              (interned-raw-store-behaves-p))
       (check "batch renders report in project order"

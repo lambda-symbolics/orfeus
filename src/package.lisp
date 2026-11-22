@@ -51,6 +51,7 @@
    #:make-project
    #:native-bridge-available-p
    #:native-bridge-version
+   #:native-camera-aspect-crop
    #:native-gpu-warm-up
    #:native-library-incompatible
    #:native-library-unavailable
@@ -107,6 +108,8 @@
    #:*focus-minimum-judgeable*
    #:*focus-cache-directory*
    #:photo-job
+   #:photo-job-for-input
+   #:photo-job-with-camera-crop
    #:photo-job-input-path
    #:photo-job-output-path
    #:photo-job-overrides

@@ -110,9 +110,7 @@
     (let ((project
             (make-project
              :output-directory (uiop:ensure-directory-pathname output-directory)
-             :photos (mapcar (lambda (input)
-                               (make-photo-job :input-path (pathname input)))
-                             inputs))))
+             :photos (mapcar #'photo-job-for-input inputs))))
       (project-write project (pathname project-path))
       (format output-stream "~A~%" project-path)))
   0)

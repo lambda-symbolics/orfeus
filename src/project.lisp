@@ -58,6 +58,38 @@ for its own frame alone when FRAMES is NIL."
   (register-bracket (photo-job-input-path job) (photo-job-bracket job))
   job)
 
+(defun photo-job-with-camera-crop (input crop)
+  "Return a fresh PHOTO-JOB for INPUT, with CROP -- a list of LEFT, TOP,
+WIDTH and HEIGHT, each 0..1 -- applied as a :CROP node appended to the
+default graph, or a plain photo job when CROP is NIL."
+  (make-photo-job
+   :input-path (pathname input)
+   :graph (when crop
+            (destructuring-bind (left top width height) crop
+              (let ((graph (default-processing-graph)))
+                (graph-insert-node
+                 graph (processing-graph-output graph) :crop
+                 :params (list :left left :top top
+                               :width width :height height
+                               :angle 0.0))
+                graph)))))
+
+(defun photo-job-for-input (input)
+  "Return a fresh PHOTO-JOB for INPUT, a newly imported photograph.
+
+Pre-crops it to what the camera itself asked for when INPUT is an Olympus/OM
+System RAW shot in a non-4:3 aspect ratio: the OM-1 and Pen-F let a
+photograph be shot pre-cropped -- 1:1, 16:9, 3:2, 3:4 -- on top of the
+sensor's native 4:3, and nothing about the RAW pixel data changes, only a
+maker-note tag records the rectangle meant. Reading it here means such a
+photograph already looks the way it was framed the moment it is imported,
+with no graph to touch by hand; a camera-shy failure to read it (an
+unsupported body, a truncated file) leaves the photograph exactly as
+MAKE-PHOTO-JOB alone would."
+  (let ((input (pathname input)))
+    (photo-job-with-camera-crop
+     input (ignore-errors (native-camera-aspect-crop input)))))
+
 (defstruct project
   "A batch of photographs sharing processing defaults and an output directory."
   output-directory

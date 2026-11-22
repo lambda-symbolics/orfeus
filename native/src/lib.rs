@@ -30,6 +30,7 @@ use rayon::prelude::*;
 use md5::{Digest, Md5};
 
 mod analyze;
+mod aspect;
 mod bracket;
 mod demosaic;
 mod embedded;
@@ -507,11 +508,14 @@ where
 /// a genuine window that keeps one whole dimension of the frame is the
 /// same size as that frame on that axis. Version 12 adds
 /// `orfeus_raw_oriented_dimensions_v1`, which answers a photograph's own
-/// oriented pixel dimensions without rendering it. Every remaining
+/// oriented pixel dimensions without rendering it. Version 13 adds
+/// `orfeus_raw_camera_aspect_crop_v1`, which reads the in-camera aspect-ratio
+/// crop OM-1 and Pen-F maker notes record (1:1, 16:9, 3:2, 3:4 shot on top
+/// of the sensor's native 4:3) independent of a RAW decode. Every remaining
 /// earlier entry point is unchanged.
 #[unsafe(no_mangle)]
 pub extern "C" fn orfeus_bridge_abi_version() -> u32 {
-    12
+    13
 }
 
 /// Write a 64-bit perceptual signature of the image at PATH.
@@ -797,6 +801,45 @@ pub unsafe extern "C" fn orfeus_raw_oriented_dimensions_v1(
             *out_width = width as u32;
             *out_height = height as u32;
             Ok(())
+        })
+    }
+}
+
+/// Report the in-camera aspect-ratio crop INPUT's maker notes record, if any.
+///
+/// The OM-1 and Pen-F let a photographer shoot pre-cropped -- 1:1, 16:9, 3:2,
+/// 3:4 -- on top of the sensor's native 4:3; the RAW pixel data is never
+/// physically cropped, only an Olympus maker-note tag records the rectangle
+/// meant. Writes four tab-separated fields into `output` -- left, top, width,
+/// height, each 0..1, in the same display-oriented fractions Orfeus's own
+/// crop node already stores -- or an empty string when the file names no
+/// such crop, asks for the full 4:3 frame, or is not an Olympus/OM System
+/// RAW at all. Reading this is one small read of the file's own maker notes,
+/// nothing like a RAW decode.
+///
+/// # Safety
+///
+/// `input_path` must be a readable NUL-terminated path, and `output` and the
+/// error buffer, when non-null, writable for their stated capacities.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orfeus_raw_camera_aspect_crop_v1(
+    input_path: *const c_char,
+    output: *mut c_char,
+    output_capacity: usize,
+    error_buffer: *mut c_char,
+    error_capacity: usize,
+) -> i32 {
+    // SAFETY: Pointer validation and dereferences remain inside the boundary.
+    unsafe {
+        ffi_result(error_buffer, error_capacity, || {
+            let input = path_from_c(input_path)?;
+            let text = match aspect::camera_aspect_crop(input)? {
+                Some((left, top, width, height)) => {
+                    format!("{left:.6}\t{top:.6}\t{width:.6}\t{height:.6}")
+                }
+                None => String::new(),
+            };
+            write_c_buffer(text.as_bytes(), output, output_capacity)
         })
     }
 }
@@ -1324,7 +1367,7 @@ mod tests {
 
     #[test]
     fn reports_current_abi_version() {
-        assert_eq!(orfeus_bridge_abi_version(), 12);
+        assert_eq!(orfeus_bridge_abi_version(), 13);
         assert_eq!(orfeus_raw_render_capabilities_v1(), 1 | 2 | 4 | 16 | 32);
     }
 

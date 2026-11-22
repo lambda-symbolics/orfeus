@@ -973,6 +973,46 @@ answer, the same as any other failure here."
             (values (cffi:mem-ref out-width :uint32)
                     (cffi:mem-ref out-height :uint32))))))))
 
+(defcfun ("orfeus_raw_camera_aspect_crop_v1" %raw-camera-aspect-crop-v1) :int32
+  (input-path :string)
+  (output :pointer)
+  (output-capacity :size)
+  (error-buffer :pointer)
+  (error-capacity :size))
+
+(defparameter *camera-aspect-crop-buffer-size* 128)
+
+(defun native-camera-aspect-crop (input-pathname)
+  "Return the in-camera aspect-ratio crop INPUT-PATHNAME's maker notes record,
+as a list (LEFT TOP WIDTH HEIGHT), each 0..1 in the same display-oriented
+fractions a :CROP node's params already use -- or NIL when the file names no
+such crop, asks for the full 4:3 frame, is not an Olympus/OM System RAW, or
+the loaded bridge predates this.
+
+The OM-1 and Pen-F let a photograph be shot pre-cropped -- 1:1, 16:9, 3:2,
+3:4 -- on top of the sensor's native 4:3; the RAW pixel data is never
+physically cropped, only a maker-note tag records the rectangle meant. Reading
+it costs one small read of the file's own maker notes, nothing like a RAW
+decode."
+  (native-library-load)
+  (when (< (native-bridge-version) 13)
+    (return-from native-camera-aspect-crop nil))
+  (with-foreign-pointer (output *camera-aspect-crop-buffer-size*)
+    (with-foreign-pointer (error-buffer *native-error-buffer-size*)
+      (let ((status (with-native-float-traps
+                      (%raw-camera-aspect-crop-v1
+                       (namestring input-pathname)
+                       output *camera-aspect-crop-buffer-size*
+                       error-buffer *native-error-buffer-size*))))
+        (when (zerop status)
+          (let ((text (foreign-string-to-lisp output :encoding :utf-8)))
+            (when (plusp (length text))
+              (mapcar (lambda (field)
+                        (let ((*read-eval* nil)
+                              (*read-default-float-format* 'double-float))
+                          (float (read-from-string field) 1.0d0)))
+                      (uiop:split-string text :separator '(#\Tab))))))))))
+
 (defcfun ("orfeus_image_signature_v1" %image-signature-v1) :int32
   (path :string)
   (signature :pointer)

@@ -244,9 +244,7 @@ the project is the user's business."
          (output-directory (anchored-export-directory first-input)))
     (make-project :output-directory output-directory
                   :defaults (gui-default-processing-settings)
-                  :photos (mapcar (lambda (input)
-                                    (make-photo-job :input-path input))
-                                  inputs))))
+                  :photos (mapcar #'photo-job-for-input inputs))))
 
 (defun gui-photo-project (pathname)
   "Return a one-photo project for PATHNAME."
@@ -311,10 +309,7 @@ the project is the user's business."
         (setf (project-output-directory project)
               (anchored-export-directory (first new-inputs))))
       (setf (project-photos project)
-            (append photos
-                    (mapcar (lambda (input)
-                              (make-photo-job :input-path input))
-                            new-inputs))
+            (append photos (mapcar #'photo-job-for-input new-inputs))
             (gui-model-selected-index model) first-index
             (gui-model-selected-indices model) (list first-index)
             (gui-model-marked-p model) nil
@@ -1220,8 +1215,7 @@ the frames' jobs, JOB first, or NIL when JOB stands for no bracket."
     (when frames
       (gui-model-checkpoint model)
       (let* ((project (gui-model-project model))
-             (others (mapcar (lambda (frame) (make-photo-job :input-path frame))
-                             (rest frames)))
+             (others (mapcar #'photo-job-for-input (rest frames)))
              (photos (project-photos project))
              (position (position job photos :test #'eq)))
         (orfeus:photo-job-set-bracket job nil)
