@@ -9,8 +9,10 @@
 (defvar *gui-preview-library-loaded-p* nil)
 
 (defun gui-preview-library-pathname ()
-  (merge-pathnames "native/build/liborfeus_gui_preview.so"
-                   (asdf:system-source-directory :orfeus/gui)))
+  (merge-pathnames
+   #+darwin "native/build/liborfeus_gui_preview.dylib"
+   #-darwin "native/build/liborfeus_gui_preview.so"
+   (asdf:system-source-directory :orfeus/gui)))
 
 (defun load-gui-preview-library ()
   (unless *gui-preview-library-loaded-p*

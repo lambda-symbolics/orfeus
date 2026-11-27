@@ -3,9 +3,13 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    lightfast = {
+      url = "github:lambda-symbolics/lightfast";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, lightfast }:
     let
       systems = [ "x86_64-linux" "aarch64-darwin" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems f;
@@ -21,6 +25,10 @@
           nativeExtension = if isDarwin then "dylib" else "so";
           nativeLibraryName = "liborfeus_native.${nativeExtension}";
           darwinOnly = pkgs.lib.optionals isDarwin;
+          lightfastBridgeName = if isDarwin then "liblightfast.dylib" else "liblightfast.so";
+          guiBridgeName = if isDarwin then "liborfeus_gui_preview.dylib" else "liborfeus_gui_preview.so";
+          guiLinkFlag = if isDarwin then "-dynamiclib" else "-shared";
+          guiLibraryPath = pkgs.lib.makeLibraryPath ([ pkgs.lensfun pkgs.zlib pkgs.vulkan-loader pkgs.fltk_1_4 pkgs.libjpeg_turbo ] ++ darwinOnly [ pkgs.libiconv ]);
 
           native = pkgs.rustPlatform.buildRustPackage {
             pname = "orfeus-native";
@@ -82,6 +90,83 @@
             '';
           };
 
+          lightfastNative = pkgs.stdenv.mkDerivation {
+            pname = "lightfast";
+            version = "unstable";
+            src = lightfast;
+            dontConfigure = true;
+            nativeBuildInputs = [ pkgs.fltk_1_4 pkgs.gnumake ];
+            buildInputs = [ pkgs.fltk_1_4 ];
+            buildPhase = ''
+              runHook preBuild
+              make native FLTK_CONFIG=${pkgs.fltk_1_4}/bin/fltk-config CXX=${pkgs.stdenv.cc}/bin/c++
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              mkdir -p $out/share/lightfast $out/lib
+              cp -r . $out/share/lightfast
+              cp build/${lightfastBridgeName} $out/lib/
+              runHook postInstall
+            '';
+          };
+
+          orfeusGui = pkgs.stdenv.mkDerivation {
+            pname = "orfeus-gui";
+            version = "1.0.0";
+            src = source;
+            dontConfigure = true;
+            nativeBuildInputs = [ pkgs.fltk_1_4 pkgs.gnumake ];
+            buildInputs = [
+              native
+              lightfastNative
+              pkgs.fltk_1_4
+              pkgs.libjpeg_turbo
+              pkgs.exiftool
+              pkgs.zlib
+              pkgs.vulkan-loader
+            ] ++ darwinOnly [ pkgs.libiconv ];
+            buildPhase = ''
+              runHook preBuild
+              mkdir -p native/build
+              ${pkgs.stdenv.cc}/bin/c++ -std=c++17 -fPIC -O2 -Wall -Wextra \
+                $(${pkgs.fltk_1_4}/bin/fltk-config --use-images --cxxflags) \
+                -I${pkgs.libjpeg_turbo}/include \
+                native/gui-preview.cpp -o native/build/${guiBridgeName} \
+                ${guiLinkFlag} $(${pkgs.fltk_1_4}/bin/fltk-config --use-images --ldflags) \
+                -L${pkgs.libjpeg_turbo}/lib -ljpeg \
+                -L${lightfastNative}/share/lightfast/build -llightfast \
+                -Wl,-rpath,${lightfastNative}/share/lightfast/build
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              mkdir -p $out/bin $out/share
+              cp -r ${source} $out/share/orfeus
+              chmod -R u+w $out/share/orfeus
+              cp -r ${lightfastNative}/share/lightfast $out/share/lightfast
+              mkdir -p $out/share/orfeus/native/build
+              cp native/build/${guiBridgeName} $out/share/orfeus/native/build/
+              cat > $out/bin/orfeus-gui <<'EOF'
+#!${pkgs.runtimeShell}
+export ORFEUS_NATIVE_LIBRARY='${native}/lib/${nativeLibraryName}'
+export PATH='${pkgs.exiftool}/bin':"$PATH"
+export LD_LIBRARY_PATH='${guiLibraryPath}':'@out@/share/lightfast/build':"''${LD_LIBRARY_PATH:-}"
+export DYLD_LIBRARY_PATH='${guiLibraryPath}':'@out@/share/lightfast/build':"''${DYLD_LIBRARY_PATH:-}"
+exec '${lisp}/bin/sbcl' --no-userinit --non-interactive \
+  --eval '(require :asdf)' \
+  --eval '(asdf:load-asd (truename "@out@/share/orfeus/orfeus.asd"))' \
+  --eval '(asdf:load-asd (truename "@out@/share/lightfast/lightfast.asd"))' \
+  --eval '(asdf:load-system "orfeus/gui")' \
+  --eval '(orfeus/gui:main)' \
+  --end-toplevel-options "$@"
+EOF
+              substituteInPlace $out/bin/orfeus-gui --subst-var out
+              chmod +x $out/bin/orfeus-gui
+              runHook postInstall
+            '';
+          };
+
           devShell = pkgs.mkShell {
             packages = with pkgs; [
               lisp
@@ -135,16 +220,27 @@
             '';
           };
         in {
-          packages = {
-            default = orfeus;
-            orfeus = orfeus;
-            orfeus-native = native;
-          };
-          apps.default = {
-            type = "app";
-            program = "${orfeus}/bin/orfeus";
-          };
-          devShells.default = devShell;
+            packages = {
+              default = orfeusGui;
+              orfeus-gui = orfeusGui;
+              orfeus = orfeus;
+              orfeus-native = native;
+            };
+            apps = {
+              default = {
+                type = "app";
+                program = "${orfeusGui}/bin/orfeus-gui";
+              };
+              cli = {
+                type = "app";
+                program = "${orfeus}/bin/orfeus";
+              };
+              gui = {
+                type = "app";
+                program = "${orfeusGui}/bin/orfeus-gui";
+              };
+            };
+            devShells.default = devShell;
         };
     in {
       packages = forAllSystems (system: (mkFor system).packages);

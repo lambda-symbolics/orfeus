@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "lightfast": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795096211,
+        "narHash": "sha256-u7LrBq+okfyOxp9TA8QTp2c3W2eXB2udDK+JXAiaQ90=",
+        "owner": "lambda-symbolics",
+        "repo": "lightfast",
+        "rev": "b8b48dbad950fe8c2f33f86a8680f122804cace0",
+        "type": "github"
+      },
+      "original": {
+        "owner": "lambda-symbolics",
+        "repo": "lightfast",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1785454630,
@@ -18,6 +34,7 @@
     },
     "root": {
       "inputs": {
+        "lightfast": "lightfast",
         "nixpkgs": "nixpkgs"
       }
     }
