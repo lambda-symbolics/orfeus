@@ -1,8 +1,9 @@
 (defpackage #:orfeus/tests
   (:use #:cl)
   (:import-from #:orfeus
-                #:cli-run
-                #:orfeus-version
+                  #:cli-run
+                  #:*raw-file-types* #:raw-file-pathname-p #:raw-file-type-p
+                  #:orfeus-version
                 #:orfeus-build-commit
                 #:orfeus-build-description
                 #:export-format-extension

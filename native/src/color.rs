@@ -10,9 +10,6 @@ use rawler::imgop::xyz::{FlatColorMatrix, Illuminant, SRGB_TO_XYZ_D65};
 #[derive(Debug, PartialEq)]
 pub(crate) enum ColorError {
     MissingMatrix,
-    MissingD65Matrix {
-        available: Vec<Illuminant>,
-    },
     InvalidMatrixLength {
         illuminant: Illuminant,
         expected: usize,
@@ -24,9 +21,6 @@ pub(crate) enum ColorError {
     DegenerateMatrix {
         illuminant: Illuminant,
     },
-    InvalidWhiteBalance {
-        channels: usize,
-    },
     UnsupportedChannels,
 }
 
@@ -34,10 +28,6 @@ impl fmt::Display for ColorError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MissingMatrix => formatter.write_str("RAW has no camera color matrix"),
-            Self::MissingD65Matrix { available } => write!(
-                formatter,
-                "RAW has no D65 camera color matrix (available illuminants: {available:?})"
-            ),
             Self::InvalidMatrixLength {
                 illuminant,
                 expected,
@@ -54,10 +44,6 @@ impl fmt::Display for ColorError {
                 formatter,
                 "camera color matrix for {illuminant:?} is degenerate"
             ),
-            Self::InvalidWhiteBalance { channels } => write!(
-                formatter,
-                "camera white balance is invalid for {channels}-channel color"
-            ),
             Self::UnsupportedChannels => {
                 formatter.write_str("RAW development did not produce three- or four-channel color")
             }
@@ -72,20 +58,41 @@ pub(crate) struct LinearSrgbImage {
     pub(crate) data: Vec<f32>,
 }
 
+/// The matrix to use when no target temperature is known.
+///
+/// D65 is the reference illuminant for Orfeus's sRGB output. A RAW file can
+/// carry only one calibration point, or a point other than D65. Use D65 when
+/// present. Otherwise use the known point closest to D65. If no point has a
+/// known temperature, use the first illuminant in a stable order. A profile
+/// with no matrix at all is still an error.
 fn preferred_matrix(
     matrices: &HashMap<Illuminant, FlatColorMatrix>,
 ) -> Result<(Illuminant, &FlatColorMatrix), ColorError> {
     if matrices.is_empty() {
         return Err(ColorError::MissingMatrix);
     }
-    matrices
-        .get(&Illuminant::D65)
-        .map(|matrix| (Illuminant::D65, matrix))
-        .ok_or_else(|| {
+    if let Some(matrix) = matrices.get(&Illuminant::D65) {
+        return Ok((Illuminant::D65, matrix));
+    }
+    let mut known: Vec<(Illuminant, f32)> = matrices
+        .keys()
+        .filter_map(|illuminant| illuminant_kelvin(*illuminant).map(|kelvin| (*illuminant, kelvin)))
+        .collect();
+    known.sort_by(|left, right| {
+        (left.1 - 6504.0)
+            .abs()
+            .total_cmp(&(right.1 - 6504.0).abs())
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    let illuminant = match known.first() {
+        Some((illuminant, _)) => *illuminant,
+        None => {
             let mut available: Vec<_> = matrices.keys().copied().collect();
             available.sort();
-            ColorError::MissingD65Matrix { available }
-        })
+            available[0]
+        }
+    };
+    Ok((illuminant, &matrices[&illuminant]))
 }
 
 /// The fixed correlated colour temperature a calibration illuminant names, for
@@ -234,15 +241,21 @@ fn camera_to_srgb<const N: usize>(
     Ok(camera_to_rgb)
 }
 
-fn usable_white_balance<const N: usize>(white_balance: &[f32; 4]) -> Result<[f32; N], ColorError> {
+/// The white balance to apply.
+///
+/// A camera can omit the coefficients, or write zero for a channel. Both
+/// cases leave no usable balance. Fall back to unity, the same choice the
+/// renderer makes for non-finite coefficients. A negative coefficient is
+/// also unusable.
+fn usable_white_balance<const N: usize>(white_balance: &[f32; 4]) -> [f32; N] {
     let relevant = &white_balance[..N];
-    if relevant.iter().any(|coefficient| !coefficient.is_finite()) {
-        return Ok([1.0; N]);
+    if relevant
+        .iter()
+        .any(|coefficient| !coefficient.is_finite() || *coefficient <= 0.0)
+    {
+        return [1.0; N];
     }
-    if relevant.iter().any(|coefficient| *coefficient <= 0.0) {
-        return Err(ColorError::InvalidWhiteBalance { channels: N });
-    }
-    Ok(std::array::from_fn(|index| white_balance[index]))
+    std::array::from_fn(|index| white_balance[index])
 }
 
 /// The colour temperature the camera itself balanced for, in kelvin.
@@ -268,10 +281,7 @@ pub(crate) fn as_shot_kelvin(
     let (_, flat) = preferred_matrix(matrices).ok()?;
     let xyz_to_camera = transform_1d::<3, 3>(flat)?;
     let camera_to_xyz = pseudo_inverse(xyz_to_camera);
-    let balance = usable_white_balance::<3>(&white_balance).ok()?;
-    if balance.iter().any(|gain| !(*gain > 0.0)) {
-        return None;
-    }
+    let balance = usable_white_balance::<3>(&white_balance);
     let neutral: [f32; 3] = std::array::from_fn(|channel| 1.0 / balance[channel]);
     let xyz: [f32; 3] = std::array::from_fn(|row| {
         (0..3)
@@ -424,7 +434,7 @@ fn flatten_triples<const N: usize>(pixels: Vec<[f32; N]>) -> Vec<f32> {
 /// calibration illuminants interpolated by mired distance when the as-shot
 /// temperature falls between them, clamped to the calibrated range otherwise.
 /// A valid matrix is still required; Orfeus's output transform is D65 sRGB
-/// regardless of which camera matrix feeds it. Missing or non-finite camera
+/// regardless of which camera matrix feeds it. Missing, non-finite, or non-positive
 /// white balance falls back to unity, matching rawler's safe
 /// unavailable-metadata behavior. The transform deliberately performs no
 /// gamut or highlight clipping.
@@ -438,7 +448,7 @@ pub(crate) fn intermediate_to_linear_srgb(
     match intermediate {
         Intermediate::ThreeColor(pixels) => {
             let matrix = camera_to_srgb::<3>(illuminant, &flat)?;
-            let white_balance = usable_white_balance::<3>(&white_balance)?;
+            let white_balance = usable_white_balance::<3>(&white_balance);
             Ok(LinearSrgbImage {
                 width: pixels.width,
                 height: pixels.height,
@@ -447,7 +457,7 @@ pub(crate) fn intermediate_to_linear_srgb(
         }
         Intermediate::FourColor(pixels) => {
             let matrix = camera_to_srgb::<4>(illuminant, &flat)?;
-            let white_balance = usable_white_balance::<4>(&white_balance)?;
+            let white_balance = usable_white_balance::<4>(&white_balance);
             Ok(LinearSrgbImage {
                 width: pixels.width,
                 height: pixels.height,
@@ -648,33 +658,17 @@ mod tests {
                 Intermediate::ThreeColor(pixels()),
                 &HashMap::new(),
                 [1.0; 4],
-            None,
+                None,
             )
             .unwrap_err(),
             ColorError::MissingMatrix
-        );
-        let missing_d65 = intermediate_to_linear_srgb(
-            Intermediate::ThreeColor(pixels()),
-            &matrices(Illuminant::A, vec![1.0; 9]),
-            [1.0; 4], None,
-            )
-        .unwrap_err();
-        assert_eq!(
-            missing_d65,
-            ColorError::MissingD65Matrix {
-                available: vec![Illuminant::A]
-            }
-        );
-        assert_eq!(
-            missing_d65.to_string(),
-            "RAW has no D65 camera color matrix (available illuminants: [A])"
         );
         assert!(matches!(
             intermediate_to_linear_srgb(
                 Intermediate::ThreeColor(pixels()),
                 &matrices(Illuminant::D65, vec![1.0; 8]),
                 [1.0; 4],
-            None,
+                None,
             ),
             Err(ColorError::InvalidMatrixLength { .. })
         ));
@@ -683,7 +677,7 @@ mod tests {
                 Intermediate::ThreeColor(pixels()),
                 &matrices(Illuminant::D65, vec![f32::NAN; 9]),
                 [1.0; 4],
-            None,
+                None,
             )
             .unwrap_err(),
             ColorError::NonFiniteMatrix {
@@ -693,31 +687,58 @@ mod tests {
         assert_eq!(
             intermediate_to_linear_srgb(
                 Intermediate::ThreeColor(pixels()),
-                &matrices(
-                    Illuminant::D65,
-                    XYZ_TO_SRGB_D65
-                        .iter()
-                        .flat_map(|row| row.iter().copied())
-                        .collect(),
-                ),
-                [1.0, 0.0, 1.0, 1.0],
-            None,
-            )
-            .unwrap_err(),
-            ColorError::InvalidWhiteBalance { channels: 3 }
-        );
-        assert_eq!(
-            intermediate_to_linear_srgb(
-                Intermediate::ThreeColor(pixels()),
                 &matrices(Illuminant::D65, vec![0.0; 9]),
                 [1.0; 4],
-            None,
+                None,
             )
             .unwrap_err(),
             ColorError::DegenerateMatrix {
                 illuminant: Illuminant::D65
             }
         );
+    }
+
+    #[test]
+    fn a_single_calibration_point_is_used_when_d65_is_absent() {
+        let pixels = Color2D::<f32, 3>::new_with(vec![[0.2, 0.4, 0.6]], 1, 1);
+        let matrix: Vec<f32> = XYZ_TO_SRGB_D65
+            .iter()
+            .flat_map(|row| row.iter().copied())
+            .collect();
+        let result = intermediate_to_linear_srgb(
+            Intermediate::ThreeColor(pixels),
+            &matrices(Illuminant::A, matrix),
+            [1.0; 4],
+            None,
+        )
+        .unwrap();
+
+        for (actual, expected) in result.data.into_iter().zip([0.2, 0.4, 0.6]) {
+            close(actual, expected);
+        }
+    }
+
+    #[test]
+    fn a_non_positive_white_balance_falls_back_to_unity() {
+        let matrix: Vec<f32> = XYZ_TO_SRGB_D65
+            .iter()
+            .flat_map(|row| row.iter().copied())
+            .collect();
+        let result = intermediate_to_linear_srgb(
+            Intermediate::ThreeColor(Color2D::<f32, 3>::new_with(
+                vec![[0.25, 0.5, 0.75]],
+                1,
+                1,
+            )),
+            &matrices(Illuminant::D65, matrix),
+            [1.0, 0.0, 1.0, 1.0],
+            None,
+        )
+        .unwrap();
+
+        for (actual, expected) in result.data.into_iter().zip([0.25, 0.5, 0.75]) {
+            close(actual, expected);
+        }
     }
 
     /// A's first row splits evenly between its own and the next XYZ

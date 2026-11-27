@@ -77,15 +77,15 @@ default graph, or a plain photo job when CROP is NIL."
 (defun photo-job-for-input (input)
   "Return a fresh PHOTO-JOB for INPUT, a newly imported photograph.
 
-Pre-crops it to what the camera itself asked for when INPUT is an Olympus/OM
-System RAW shot in a non-4:3 aspect ratio: the OM-1 and Pen-F let a
-photograph be shot pre-cropped -- 1:1, 16:9, 3:2, 3:4 -- on top of the
-sensor's native 4:3, and nothing about the RAW pixel data changes, only a
-maker-note tag records the rectangle meant. Reading it here means such a
-photograph already looks the way it was framed the moment it is imported,
-with no graph to touch by hand; a camera-shy failure to read it (an
-unsupported body, a truncated file) leaves the photograph exactly as
-MAKE-PHOTO-JOB alone would."
+  Pre-crops it to what the camera itself asked for when INPUT records an
+  in-camera aspect ratio: the OM-1 and Pen-F let a photograph be shot
+  pre-cropped -- 1:1, 16:9, 3:2, 3:4 -- on top of the sensor's native 4:3,
+  and nothing about the RAW pixel data changes, only a maker-note tag records
+  the rectangle meant. Reading it here means such a photograph already looks
+  the way it was framed the moment it is imported, with no graph to touch by
+  hand; a camera-shy failure to read it (an unsupported body, a truncated
+  file) leaves the photograph exactly as MAKE-PHOTO-JOB alone would. Other
+  RAW formats import without a generated crop."
   (let ((input (pathname input)))
     (photo-job-with-camera-crop
      input (ignore-errors (native-camera-aspect-crop input)))))

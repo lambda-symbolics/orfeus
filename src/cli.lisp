@@ -2,12 +2,12 @@
 
 (defun cli-print-help (stream)
   (format stream
-          "Orfeus ~A~%~%Usage:~%  orfeus info DNG~%  orfeus extract DNG [OUTPUT.ORF]~%  orfeus restore-originals DIRECTORY~%  orfeus preview INPUT.ORF OUTPUT.JPG [PROJECT.sexp]~%  orfeus render INPUT.ORF OUTPUT.(JPG|TIFF) [PROJECT.sexp]~%  orfeus batch PROJECT.sexp~%  orfeus init PROJECT.sexp OUTPUT-DIR INPUT...~%  orfeus --version~%"
+            "Orfeus ~A~%~%Usage:~%  orfeus info DNG~%  orfeus extract DNG [OUTPUT.RAW]~%  orfeus restore-originals DIRECTORY~%  orfeus preview INPUT.RAW OUTPUT.JPG [PROJECT.sexp]~%  orfeus render INPUT.RAW OUTPUT.(JPG|TIFF) [PROJECT.sexp]~%  orfeus batch PROJECT.sexp~%  orfeus init PROJECT.sexp OUTPUT-DIR INPUT...~%  orfeus --version~%"
           (orfeus-version)))
 
 (defun cli-extract (arguments output-stream)
   (unless (member (length arguments) '(1 2))
-    (error "extract expects DNG and optional OUTPUT.ORF"))
+      (error "extract expects DNG and optional OUTPUT.RAW"))
   (let* ((dng-pathname (pathname (first arguments)))
          (output-pathname
            (if (second arguments)

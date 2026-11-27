@@ -1766,7 +1766,7 @@ behind is memory. Best effort; returns how many directories went."
          (:photo (values (gui-photo-project path) nil)))))))
 
 (defun run-gui (&optional project-or-path)
-  "Open Orfeus. PROJECT-OR-PATH may be NIL, a PROJECT, project file, ORF, or DNG."
+    "Open Orfeus. PROJECT-OR-PATH may be NIL, a PROJECT, project file, or RAW photograph."
   (multiple-value-bind (initial-project initial-path)
       (initial-gui-project project-or-path)
     ;; The optics panel states what the database said about each lens; the
@@ -8303,10 +8303,9 @@ behind is memory. Best effort; returns how many directories went."
                                  (lightfast:message-box
                                   ;; Common Lisp does not read \n as a newline;
                                   ;; the backslash just escapes the n.
-                                  (format nil "Orfeus ~A~%~
-                                               RAW processor for the Olympus ~
-                                               PEN-F and OM-1~%~%~
-                                               Built from ~A"
+                                    (format nil "Orfeus ~A~%~
+                                                 RAW processor~%~%~
+                                                 Built from ~A"
                                           (orfeus:orfeus-version)
                                           (or (orfeus:orfeus-build-commit)
                                               "an unknown revision")))))

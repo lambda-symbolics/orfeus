@@ -9,14 +9,15 @@
   (require :ironclad))
 
 (asdf:defsystem #:orfeus
-  :description "Fast Olympus RAW processing core."
+  :description "Fast Common Lisp RAW processing core."
   :author "Lucius"
   :license "COLL-Attribution"
   :version "1.0.0"
   :depends-on (#:cffi #:sb-posix)
   :serial t
-  :components ((:file "src/package")
-               (:file "src/conditions")
+    :components ((:file "src/package")
+                 (:file "src/conditions")
+                 (:file "src/formats")
                ;; Data definitions come before anything that serializes or
                ;; copies them, so their accessors inline at those call sites.
                (:file "src/types")

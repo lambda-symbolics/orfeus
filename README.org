@@ -1,6 +1,8 @@
 #+title: Orfeus
 
-Orfeus is a fast Common Lisp RAW processor for Olympus PEN-F and OM-1 files.
+Orfeus is a fast Common Lisp RAW processor. It develops any RAW format that
+rawler decodes, including Olympus, Canon, Nikon, Sony, Fujifilm, Panasonic,
+Pentax, and DNG files.
 The same processing core is used by its command-line and FLTK frontends.
 
 * Enter the development environment

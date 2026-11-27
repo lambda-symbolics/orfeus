@@ -132,6 +132,14 @@ The output is published atomically and INPUT-PATHNAME is never modified."
                     :message (format nil "could not publish output: ~A"
                                      condition))))))))
 
+(defun olympus-camera-p (pathname)
+  "Return true when PATHNAME's camera writes Olympus maker notes."
+  (let ((make (ignore-errors (photo-camera-make pathname))))
+    (and make
+         (or (search "OLYMPUS" make :test #'char-equal)
+             (search "OM DIGITAL" make :test #'char-equal)
+             (search "OM SYSTEM" make :test #'char-equal)))))
+
 (defun render-copy-metadata (input-pathname output-pathname)
   (labels ((run-exiftool (arguments operation)
              (multiple-value-bind (standard-output error-output status)
@@ -151,22 +159,28 @@ The output is published atomically and INPUT-PATHNAME is never modified."
     ;; tags are normalized in a second pass after the block exists in the
     ;; export. Both passes run in one ExifTool process, separated by -execute:
     ;; starting the interpreter twice cost half a second of the 1.3 s an export
-    ;; used to spend here, and the two produce a byte-identical file.
-    (run-exiftool
-     (append (list "exiftool"
-                   "-overwrite_original"
-                   "-TagsFromFile" (namestring input-pathname)
-                   "-all:all")
-             *metadata-copy-exclusions*
-             (list "-Orientation#=1"
-                   "-ColorSpace#=1"
-                   (namestring output-pathname)
-                   "-execute"
-                   "-overwrite_original"
-                   "-Olympus:ColorSpace=sRGB"
-                   "-Olympus:RawDevColorSpace=sRGB"
-                   (namestring output-pathname)))
-     "metadata copy")))
+    ;; used to spend here, and the two produce a byte-identical file. A camera
+    ;; that writes no Olympus maker notes gets only the first pass: the Olympus
+    ;; tags are not writable there, and ExifTool would fail the whole copy.
+    (let* ((common
+             (append (list "exiftool"
+                           "-overwrite_original"
+                           "-TagsFromFile" (namestring input-pathname)
+                           "-all:all")
+                     *metadata-copy-exclusions*
+                     (list "-Orientation#=1"
+                           "-ColorSpace#=1"
+                           (namestring output-pathname))))
+           (arguments
+             (if (olympus-camera-p input-pathname)
+                 (append common
+                         (list "-execute"
+                               "-overwrite_original"
+                               "-Olympus:ColorSpace=sRGB"
+                               "-Olympus:RawDevColorSpace=sRGB"
+                               (namestring output-pathname)))
+                 common)))
+      (run-exiftool arguments "metadata copy"))))
 
 (defun graph-optics-overrides (graph)
   "Return the profile, focal length and demosaic GRAPH's optics node chose.

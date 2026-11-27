@@ -254,7 +254,7 @@ the project is the user's business."
   "Classify PATHNAME as :PROJECT, :PHOTO, or NIL for an unsupported extension."
   (let ((type (string-downcase (or (pathname-type (pathname pathname)) ""))))
     (cond ((member type '("sexp" "lisp") :test #'string=) :project)
-          ((member type '("orf" "dng") :test #'string=) :photo))))
+          ((raw-file-type-p type) :photo))))
 
 (defun gui-model-replace-project (model project &optional project-path)
   "Replace MODEL's project and reset its transient selection state."

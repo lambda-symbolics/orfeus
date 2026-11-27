@@ -22,10 +22,11 @@
 ;;;; kept — is a function over plain data, so the tests can ask without a
 ;;;; window.
 
-(defparameter *picker-raw-types* '("orf" "dng")
-  "Extensions of the files Orfeus develops.")
+(defparameter *picker-raw-types* (copy-list *raw-file-types*)
+  "Extensions of the RAW files Orfeus develops.")
 
-(defparameter *picker-picture-types* '("orf" "dng" "jpg" "jpeg" "png" "tif" "tiff")
+(defparameter *picker-picture-types*
+  (append (copy-list *raw-file-types*) '("jpg" "jpeg" "png" "tif" "tiff"))
   "Extensions of anything that is a picture, for seeing what else is on a card.")
 
 (defparameter *picker-thumbnail-edge* 240
@@ -97,7 +98,7 @@ sorts with the rest of its card."
   (let ((type (pathname-type pathname)))
     (ecase filter
       (:all t)
-      (:raw (and type (member type *picker-raw-types* :test #'string-equal) t))
+      (:raw (raw-file-type-p type))
       (:pictures (and type (member type *picker-picture-types* :test #'string-equal) t)))))
 
 (defun picker-entry-from-file (pathname)

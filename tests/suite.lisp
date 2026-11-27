@@ -3052,6 +3052,20 @@ renderer is told about them."
                          (orfeus::cli-progress-bar 1 1))))
       (uiop:delete-directory-tree root :validate t :if-does-not-exist :ignore))))
 
+(defun generic-raw-file-types-p ()
+  "Return true when every rawler RAW type passes the import gate."
+  (and (raw-file-type-p "NEF")
+       (raw-file-type-p "cr3")
+       (raw-file-type-p "ARW")
+       (raw-file-type-p "raf")
+       (raw-file-pathname-p #P"/photos/frame.NEF")
+       (raw-file-pathname-p #P"frame.rw2")
+       (not (raw-file-type-p "jpg"))
+       (not (raw-file-pathname-p #P"notes.txt"))
+       (every #'raw-file-type-p *raw-file-types*)
+       (= (length *raw-file-types*)
+          (length (remove-duplicates *raw-file-types* :test #'string=)))))
+
 (defun run-tests ()
   "Run the dependency-free Orfeus test suite."
   (let ((failures 0))
@@ -3062,6 +3076,7 @@ renderer is told about them."
       (check "system exposes a version"
              (and (stringp (orfeus-version))
                   (plusp (length (orfeus-version)))))
+    (check "generic RAW file types are accepted" (generic-raw-file-types-p))
       (check "project S-expressions round trip" (project-round-trip-p))
       (check "deep project copies share nothing an edit can reach"
              (project-deep-copy-is-independent-p))

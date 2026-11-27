@@ -20,8 +20,11 @@
                 #:stat-ino
                 #:syscall-errno
                 #:syscall-error)
-  (:export
-   #:cli-run
+    (:export
+     #:*raw-file-types*
+     #:raw-file-pathname-p
+     #:raw-file-type-p
+     #:cli-run
    #:dng-extract-original
    #:dng-replace-directory-originals
    #:dng-original-error
