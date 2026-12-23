@@ -293,7 +293,13 @@ fn channel_median(values: &mut [f32]) -> f32 {
         return 0.0;
     }
     let middle = values.len() / 2;
-    *values.select_nth_unstable_by(middle, f32::total_cmp).1
+    let even = values.len().is_multiple_of(2);
+    let (lower, upper, _) = values.select_nth_unstable_by(middle, f32::total_cmp);
+    if even {
+        upper.midpoint(*lower.iter().max_by(|a, b| a.total_cmp(b)).unwrap())
+    } else {
+        *upper
+    }
 }
 
 fn analysis_image(decoded: &DecodedRaw) -> RgbImage {
@@ -458,26 +464,23 @@ fn estimate_frame_angle(
 pub(crate) fn analyze_negative_frame(decoded: &DecodedRaw) -> NegativeFrame {
     let image = analysis_image(decoded);
     let base = border_base_color(&image);
-    let row_border: Vec<bool> = (0..image.height)
-        .map(|y| {
-            let row = &image.data[y * image.width * 3..(y + 1) * image.width * 3];
-            let base_like_count = row
-                .chunks_exact(3)
-                .filter(|pixel| base_like(pixel, &base))
-                .count();
-            base_like_count as f32 / image.width as f32 > BORDER_ROW_FRACTION
-        })
-        .collect();
-    let column_border: Vec<bool> = (0..image.width)
-        .map(|x| {
-            let base_like_count = (0..image.height)
-                .filter(|y| {
-                    let offset = (y * image.width + x) * 3;
-                    base_like(&image.data[offset..offset + 3], &base)
-                })
-                .count();
-            base_like_count as f32 / image.height as f32 > BORDER_ROW_FRACTION
-        })
+    // Count both axes in one row-major pass over the pixels.
+    let mut column_counts = vec![0usize; image.width];
+    let mut row_border = Vec::with_capacity(image.height);
+    for y in 0..image.height {
+        let row = &image.data[y * image.width * 3..(y + 1) * image.width * 3];
+        let mut row_count = 0;
+        for (pixel, column) in row.chunks_exact(3).zip(&mut column_counts) {
+            if base_like(pixel, &base) {
+                row_count += 1;
+                *column += 1;
+            }
+        }
+        row_border.push(row_count as f32 / image.width as f32 > BORDER_ROW_FRACTION);
+    }
+    let column_border: Vec<bool> = column_counts
+        .into_iter()
+        .map(|count| count as f32 / image.height as f32 > BORDER_ROW_FRACTION)
         .collect();
     let rows = content_span(&row_border);
     let columns = content_span(&column_border);
@@ -578,16 +581,27 @@ pub(crate) fn sample_linear(
 /// definition the brightest thing in such a patch, and a median over the bright
 /// half reads it through the holder, the frame edge, and the odd noisy pixel.
 fn brightest_half_median(patch: &mut [[f32; 3]]) -> [f32; 3] {
-    let luminance = |pixel: &[f32; 3]| 0.2127 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
-    patch.sort_by(|a, b| luminance(b).total_cmp(&luminance(a)));
-    let bright = &patch[..patch.len().div_ceil(2)];
-    let mut colour = [0.0_f32; 3];
-    for (channel, value) in colour.iter_mut().enumerate() {
-        let mut values: Vec<f32> = bright.iter().map(|pixel| pixel[channel]).collect();
-        values.sort_by(f32::total_cmp);
-        *value = values[values.len() / 2];
+    let luminance = |pixel: &[f32; 3]| 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
+    let middle = patch.len() / 2;
+    let mut values: Vec<f32> = patch.iter().map(luminance).collect();
+    let (_, cutoff, above) = values.select_nth_unstable_by(middle, f32::total_cmp);
+    // Keep ties at the cutoff in scan order, as with a stable descending sort.
+    let mut ties = 1 + above.iter().filter(|v| v.total_cmp(cutoff).is_eq()).count();
+    let mut kept = 0;
+    for i in 0..patch.len() {
+        match luminance(&patch[i]).total_cmp(cutoff) {
+            std::cmp::Ordering::Greater => (),
+            std::cmp::Ordering::Equal if ties > 0 => ties -= 1,
+            _ => continue,
+        }
+        patch[kept] = patch[i];
+        kept += 1;
     }
-    colour
+    std::array::from_fn(|channel| {
+        values.clear();
+        values.extend(patch[..kept].iter().map(|pixel| pixel[channel]));
+        channel_median(&mut values)
+    })
 }
 
 pub(crate) fn analyze_negative_frame_file(
@@ -877,6 +891,24 @@ mod tests {
         }
         let frame = analyze_negative_frame(&uniform);
         assert_eq!(frame.rect, [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn even_samples_interpolate_the_two_middle_values() {
+        assert_eq!(channel_median(&mut [0.75, 0.25, 1.0, 0.0]), 0.5);
+        let mut patch = [[0.0; 3], [1.0; 3], [0.5; 3], [0.25; 3]];
+        assert_eq!(brightest_half_median(&mut patch), [0.75; 3]);
+    }
+
+    #[test]
+    fn bright_half_uses_rec709_and_breaks_ties_in_scan_order() {
+        let red = [1.0, 0.0, 0.0];
+        let grey = [0.21265; 3];
+        assert_eq!(brightest_half_median(&mut [red, grey]), grey);
+        let green = [0.0, 0.2126, 0.0];
+        let dim_red = [0.7152, 0.0, 0.0];
+        let mut patch = [green, dim_red, green, [0.0; 3], [1.0; 3]];
+        assert_eq!(brightest_half_median(&mut patch), [0.7152, 0.2126, 0.0]);
     }
 
     #[test]
