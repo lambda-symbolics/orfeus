@@ -1019,23 +1019,15 @@ and then quietly relocated them would be lying about where a click puts things."
                                                      :angle 0.0))))
          (all (graph-node-kinds)))
     (and
-     ;; A scene-linear, uncropped position accepts everything except optics,
-     ;; which already has noise reduction ahead of it here (the default
-     ;; graph's own second node) -- the OPTICS tier's promise that nothing
-     ;; scene-linear runs ahead of it, same rule the crop case below checks
-     ;; from a different angle.
-     (null (set-difference (remove :optics all) (graph-insertable-kinds graph linear)))
-     (not (member :optics (graph-insertable-kinds graph linear)))
-     ;; Below the film transform: another film node, a crop and a rotation,
-     ;; which are indifferent to which domain they reframe, plus the four that
-     ;; shape tone. Shaping tone after a look is the point of a look — without
-     ;; it there is nowhere to lift a shadow the look buried.
+     ;; Optics cannot follow noise reduction. A note must be first or last,
+     ;; so only the output crop can accept one of these three positions.
+     (let ((offered (graph-insertable-kinds graph linear)))
+       (null (set-exclusive-or offered (set-difference all '(:optics :note)))))
      (let ((below '(:film :crop :rotate :flip :tone :curves :contrast :sharpen
                     :saturation :luminance :hue :cast :grading)))
-       (and (null (set-difference (graph-insertable-kinds graph film) below))
-            (null (set-difference below (graph-insertable-kinds graph film)))
-            (null (set-difference (graph-insertable-kinds graph display-crop)
-                                  below))))
+       (and (null (set-exclusive-or (graph-insertable-kinds graph film) below))
+            (null (set-exclusive-or (graph-insertable-kinds graph display-crop)
+                                    (cons :note below)))))
      ;; Every offered kind really does insert, and every withheld one really
      ;; does not: the menu and the validator must not disagree either way.
      (every (lambda (kind) (graph-can-insert-p graph film kind))

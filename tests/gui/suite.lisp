@@ -1255,8 +1255,8 @@ usually is not legal there. Refusing looked like the dropdown doing nothing."
                (format nil "retyping an untyped node to ~A did nothing" kind))
         (check (orfeus:graph-validate (selected-graph model))
                (format nil "retyping to ~A left the graph invalid" kind))
-        ;; Crop and Film belong in display space, so they must not be moved.
-        (if (member kind '(:crop :film))
+        ;; The output slot also accepts a note after film.
+        (if (member kind '(:crop :film :note))
             (check (null moved)
                    (format nil "~A was moved although it may follow film" kind))
             (check moved
