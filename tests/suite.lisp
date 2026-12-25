@@ -1507,30 +1507,32 @@ a project with no path yet gets Orfeus's one untitled slot."
                              (get-universal-time) (random most-positive-fixnum))
                      #P"/tmp/"))
          (project-path (merge-pathnames "project.sexp" directory))
-         (autosave-path (merge-pathnames "project.sexp.autosave" directory)))
+         (autosave-path (project-autosave-pathname project-path))
+         (project (project-test-value)))
     (ensure-directories-exist directory)
     (unwind-protect
-         (and
-          ;; Nothing saved anywhere yet: nothing to recover.
-          (not (project-autosave-recoverable-p autosave-path project-path))
-          ;; An untitled project (no saved path) with an autosave: recover.
-          (progn (with-open-file (s autosave-path :direction :output)
-                   (write-string "x" s))
-                 (project-autosave-recoverable-p autosave-path nil))
-          ;; A save after that autosave: nothing newer to recover.
-          (progn (with-open-file (s project-path :direction :output)
-                   (write-string "y" s))
-                 (sleep 1.1)
-                 (with-open-file (s project-path :direction :output
-                                                 :if-exists :supersede)
-                   (write-string "y2" s))
-                 (not (project-autosave-recoverable-p autosave-path project-path)))
-          ;; An autosave written after that save: recover again.
-          (progn (sleep 1.1)
-                 (with-open-file (s autosave-path :direction :output
-                                                  :if-exists :supersede)
-                   (write-string "x2" s))
-                 (project-autosave-recoverable-p autosave-path project-path)))
+         (progn
+           (when (project-autosave-recoverable-p autosave-path project-path)
+             (return-from project-autosave-recovery-decisions-p nil))
+           (project-write project project-path)
+           ;; The GUI writes resolved paths even if the original used relative ones.
+           (project-write (project-read project-path) autosave-path)
+           (sb-posix:utime project-path 100 100)
+           (and (not (project-autosave-recoverable-p autosave-path project-path))
+                (not (project-autosave-recoverable-p autosave-path nil
+                                                     :untitled-project project))
+                (project-autosave-recoverable-p autosave-path nil)
+                (progn
+                  (setf (project-output-directory project) #P"other/")
+                  (project-write project autosave-path)
+                  (multiple-value-bind (recoverable-p snapshot)
+                      (project-autosave-recoverable-p autosave-path project-path)
+                    (and recoverable-p
+                         (equal (project-output-directory snapshot)
+                                (merge-pathnames "other/" directory)))))
+                (progn
+                  (sb-posix:utime autosave-path 50 50)
+                  (not (project-autosave-recoverable-p autosave-path project-path)))))
       (ignore-errors (uiop:delete-directory-tree directory :validate t)))))
 
 (defun project-reader-evaluation-disabled-p ()
@@ -3082,7 +3084,7 @@ renderer is told about them."
       (check "project writes are atomic" (project-write-is-atomic-p))
       (check "autosave sidecar paths are derived correctly"
              (project-autosave-pathname-p))
-      (check "autosave recovery is offered only when it is newer"
+      (check "autosave recovery requires newer, distinct project data"
              (project-autosave-recovery-decisions-p))
       (check "export settings round trip" (export-settings-round-trip-p))
       (check "AVIF export format round trips" (avif-export-format-round-trips-p))

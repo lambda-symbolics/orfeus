@@ -645,7 +645,9 @@ never leaves a half-written project where the real one was."
                  (write (project->sexp project) :stream stream)
                  (terpri stream)
                  (finish-output stream))))
-           (sb-posix:rename (namestring temporary) (namestring pathname)))
+           ;; Lisp namestrings escape the dot inside the sidecar's file type.
+           (sb-posix:rename (uiop:native-namestring temporary)
+                            (uiop:native-namestring pathname)))
       (when (and temporary (probe-file temporary))
         (ignore-errors (delete-file temporary)))))
   pathname)
@@ -667,18 +669,6 @@ nowhere of its own, so it gets one fixed slot under Orfeus's data directory."
                        (ensure-directories-exist
                         (uiop:xdg-data-home "orfeus/autosave/")))))
 
-(defun project-autosave-recoverable-p (autosave-path project-path)
-  "True when AUTOSAVE-PATH holds changes worth offering to recover for
-PROJECT-PATH: it exists, and either PROJECT-PATH does not (an untitled
-project) or the autosave is newer than what was last saved."
-  (and autosave-path
-       (probe-file autosave-path)
-       (or (null project-path)
-           (not (probe-file project-path))
-           (let ((saved (ignore-errors (file-write-date project-path)))
-                 (auto (ignore-errors (file-write-date autosave-path))))
-             (and auto saved (> auto saved))))))
-
 (defun project-read (pathname)
   "Read and validate one project, resolving relative paths beside PATHNAME."
   (let* ((absolute (truename pathname))
@@ -688,6 +678,25 @@ project) or the autosave is newer than what was last saved."
         (project-resolve-relative-paths
          (sexp->project (read stream t nil nil))
          base-directory)))))
+
+(defun project-autosave-recoverable-p (autosave-path project-path &key untitled-project)
+  "Return true and the recovery project for a newer, distinct autosave.
+Compare resolved project data, not the spelling of paths in the two files.
+For an untitled session, UNTITLED-PROJECT supplies the initial blank state."
+  (when (and autosave-path (probe-file autosave-path))
+    (let ((saved (and project-path (probe-file project-path))))
+      (when (or (not saved)
+                (> (file-write-date autosave-path) (file-write-date saved)))
+        (let ((snapshot (project-read autosave-path))
+              (baseline (cond (saved (project-read saved))
+                              ((and (null project-path) untitled-project)
+                               (project-resolve-relative-paths
+                                (copy-project-deep untitled-project)
+                                (uiop:pathname-directory-pathname
+                                 (truename autosave-path)))))))
+          (unless (and baseline (equal (project->sexp baseline)
+                                       (project->sexp snapshot)))
+            (values t snapshot)))))))
 
 ;;; The local still store.
 ;;;

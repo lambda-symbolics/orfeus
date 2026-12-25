@@ -1937,6 +1937,7 @@ behind is memory. Best effort; returns how many directories went."
            (gallery-thumbs (make-hash-table :test #'equal))
            (gallery-click (cons 0 -1))
            debounce-id poll-id autosave-id comparison-p layout-initialized-p
+           written-autosave-inode
            ;; The divider is remembered as a share of the right column, not as
            ;; an absolute height: a window that grows must hand the graph its
            ;; proportion of the new space instead of freezing it at the height
@@ -3783,7 +3784,7 @@ behind is memory. Best effort; returns how many directories went."
                         (format nil "Save changes to ~A before ~A?"
                                 (project-title) verb)
                         :button0 "Cancel" :button1 "Don't Save" :button2 "Save")
-                   (1 t)
+                   (1 (forget-written-autosave) t)
                    (2 (and (save-project) t))
                    (t nil))))
            (quit-application ()
@@ -6015,6 +6016,7 @@ behind is memory. Best effort; returns how many directories went."
                    pick-color-node nil
                    pick-crop-centre-node nil)
              (set-preview-cursor :default)
+             (setf written-autosave-inode nil)
              (gui-model-replace-project model new-project path)
              (setf (gui-model-selected-node model) nil)
              (sync-window-title)
@@ -6144,33 +6146,38 @@ behind is memory. Best effort; returns how many directories went."
                     ;; Unnamed is still usable; exports settle when it is saved.
                     (set-status "New project"))))))
            (offer-autosave-recovery ()
-             ;; A photo opened directly has no project identity to recover
-             ;; one for; only a real project path, or none at all (the one
-             ;; untitled slot), is worth checking.
-             (let* ((recovery-path (and initial-path
-                                       (eq (gui-open-kind initial-path) :project)
-                                       initial-path))
-                    (sidecar (project-autosave-pathname recovery-path)))
-               (when (project-autosave-recoverable-p sidecar recovery-path)
-                 (prog1
-                     (when (= 1 (lightfast:choice-box
-                                 (format nil
-                                         "An autosave from an earlier session was found~@[ for ~A~]. Recover it?"
-                                         (and recovery-path (file-namestring recovery-path)))
-                                 :button0 "Discard" :button1 "Recover"))
-                       (handler-case
-                           (progn
-                             (replace-project (project-read sidecar) recovery-path)
-                             (setf (gui-model-modified-p model) t)
-                             (sync-window-title)
-                             (set-status
-                              "Recovered unsaved changes from an earlier session")
-                             t)
-                         (error (condition)
-                           (set-status
-                            (format nil "Could not read the autosave: ~A" condition))
-                           nil)))
-                   (ignore-errors (delete-file sidecar))))))
+             ;; Only a blank launch can belong to the shared untitled slot.
+             (when (or initial-path (null project-or-path))
+               (handler-case
+                   (let ((sidecar (project-autosave-pathname initial-path)))
+                     (multiple-value-bind (recoverable-p snapshot)
+                         (project-autosave-recoverable-p
+                          sidecar initial-path :untitled-project initial-project)
+                       (when recoverable-p
+                         (prog1
+                             (when (= 1 (lightfast:choice-box
+                                         (format nil
+                                                 "An autosave from an earlier session was found~@[ for ~A~]. Recover it?"
+                                                 (and initial-path (file-namestring initial-path)))
+                                         :button0 "Discard" :button1 "Recover"))
+                               (replace-project snapshot initial-path)
+                               (setf (gui-model-modified-p model) t)
+                               (sync-window-title)
+                               (set-status "Recovered unsaved changes from an earlier session")
+                               t)
+                           (ignore-errors (delete-file sidecar))))))
+                 (error (condition)
+                   (set-status (format nil "Could not recover the autosave: ~A" condition))
+                   nil))))
+           (forget-written-autosave ()
+             ;; Save As and Don't Save retire only this session's own copy.
+             ;; An atomic write from another window replaces the inode.
+             (when written-autosave-inode
+               (ignore-errors
+                (let ((sidecar (project-autosave-pathname (gui-model-project-path model))))
+                  (when (= written-autosave-inode (sb-posix:stat-ino (sb-posix:stat sidecar)))
+                    (delete-file sidecar))))
+               (setf written-autosave-inode nil)))
            (forget-autosave (path)
              ;; A file just saved makes its own autosave sidecar moot.
              (let ((sidecar (project-autosave-pathname path)))
@@ -6181,9 +6188,9 @@ behind is memory. Best effort; returns how many directories went."
              ;; a clean save or a project with nothing unsaved costs nothing.
              (when (gui-model-modified-p model)
                (ignore-errors
-                (project-write
-                 (orfeus:copy-project-deep project)
-                 (project-autosave-pathname (gui-model-project-path model))))))
+                (let ((sidecar (project-autosave-pathname (gui-model-project-path model))))
+                  (project-write (orfeus:copy-project-deep project) sidecar)
+                  (setf written-autosave-inode (sb-posix:stat-ino (sb-posix:stat sidecar)))))))
            (save-project (&optional choose-p)
              (let ((path (or (and (not choose-p) (gui-model-project-path model))
                              (lightfast:choose-save-file
@@ -6203,6 +6210,7 @@ behind is memory. Best effort; returns how many directories went."
                    (when moved
                      (gui-model-anchor-export-directory model (pathname path)))
                    (project-write project path)
+                   (forget-written-autosave)
                    (forget-autosave (pathname path))
                    (setf (gui-model-project-path model) (pathname path)
                          (gui-model-modified-p model) nil)
