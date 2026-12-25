@@ -26,8 +26,14 @@ else
 fi
 make gui-native
 
+# The Nix SBCL wrapper inserts an empty registry entry. Skip it so ASDF
+# searches the Nix dependencies and project roots, not every user checkout.
 exec sbcl --no-userinit --non-interactive \
   --eval '(require :asdf)' \
+  --eval '(let ((paths (uiop:split-string (uiop:getenv "CL_SOURCE_REGISTRY")
+                                          :separator ":")))
+            (asdf:initialize-source-registry
+             (format nil "~{~a~^:~}" (remove "" paths :test (function equal)))))' \
   --eval '(asdf:load-asd (truename "orfeus.asd"))' \
   --eval '(asdf:load-system "orfeus/gui")' \
   --eval '(orfeus/gui:main)' \

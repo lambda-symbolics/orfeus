@@ -195,7 +195,13 @@ EOF
             '' + pkgs.lib.optionalString isDarwin ''
               export DYLD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [ pkgs.lensfun pkgs.libiconv pkgs.vulkan-loader ]}:''${DYLD_LIBRARY_PATH:-}"
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
-              export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [ pkgs.vulkan-loader ]}:/run/opengl-driver/lib:/usr/lib:''${LD_LIBRARY_PATH:-}"
+              # Host Cargo linker settings can bind the bridge to a newer glibc
+              # than the one in SBCL. Use the shell toolchain for both.
+              export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="${pkgs.stdenv.cc}/bin/cc"
+              export RUSTFLAGS="''${RUSTFLAGS:-}"
+              # Discover host Vulkan drivers via their manifests below. Adding
+              # /usr/lib here also loads the host libc into Nix executables.
+              export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [ pkgs.vulkan-loader ]}:/run/opengl-driver/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               if [ -z "''${VK_DRIVER_FILES:-}" ]; then
                 # Expose every system ICD rather than the first one found: the
                 # renderer ranks adapters itself and prefers an integrated GPU,
